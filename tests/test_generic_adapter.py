@@ -246,6 +246,24 @@ def test_catalog_page_urls_next_page_link():
     ]
 
 
+def test_catalog_page_urls_reads_aria_labeled_catalog_pagination_select():
+    """小說之家以 aria-label 標註目錄分頁,並用選單提供其他目錄頁。"""
+    adapter = GenericAdapter()
+    html = '''
+    <nav aria-label="目录分页">
+      <span>上一页</span>
+      <select aria-label="选择章节范围">
+        <option selected value="/b/491994/cs/1">第1 - 200章</option>
+        <option value="/b/491994/cs/2">第201 - 400章</option>
+      </select>
+      <a href="/b/491994/cs/2">下一页</a>
+    </nav>
+    '''
+    assert adapter.catalog_page_urls(html, "https://xszj.org/b/491994/cs/1") == [
+        "https://xszj.org/b/491994/cs/2"
+    ]
+
+
 def test_catalog_page_urls_accepts_unmarked_next_page_only_in_same_catalog_family():
     adapter = GenericAdapter()
     html = '''

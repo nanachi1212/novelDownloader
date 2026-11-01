@@ -202,6 +202,9 @@ class GenericAdapter(SiteAdapter):
         def _has_pager_token(el):
             # 用「整個 class/id token」比對,不是子字串。單獨的 "page" 很常
             # 被當作整頁版面 class,只有本身含至少兩個數字頁碼連結的窄容器才接受。
+            aria_label = (el.get("aria-label") or "").strip().lower()
+            if "分页" in aria_label or re.search(r"\b(?:pagination|pager|page navigation)\b", aria_label):
+                return True
             classes = [c.lower() for c in (el.get("class") or [])]
             node_id = (el.get("id") or "").lower()
             tokens = [c for c in classes if c in PAGER_TOKENS]
