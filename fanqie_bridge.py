@@ -87,9 +87,20 @@ def load_exe_path():
         return ""
     if path and Path(path).is_file():
         return path
-    root = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).parent
-    bundled = root / "tools" / "tomato" / "TomatoNovelDownloader.exe"
-    return str(bundled) if bundled.is_file() else path
+    if getattr(sys, "frozen", False):
+        root = Path(sys.executable).parent
+        directories = [root / "tools" / "tomato",
+                       Path(getattr(sys, "_MEIPASS", root)) / "tools" / "tomato"]
+    else:
+        root = Path(__file__).resolve().parent
+        directories = [root / "tools" / "tomato"]
+        if sys.platform == "win32":
+            directories.append(root / "packaging" / "vendor" / "tomato")
+    for directory in directories:
+        bundled = directory / "TomatoNovelDownloader.exe"
+        if bundled.is_file():
+            return str(bundled)
+    return path
 
 
 def save_exe_path(path):

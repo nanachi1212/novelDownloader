@@ -362,16 +362,47 @@ def test_waiting_job_can_be_cancelled_and_a_closed_bridge_never_restarts(tmp_pat
     assert fake.spawns == []
 
 
-def test_bundled_tomato_fallback_preserves_explicit_disable(tmp_path, monkeypatch):
-    monkeypatch.setattr(fb.sys, "frozen", True, raising=False)
-    monkeypatch.setattr(fb.sys, "executable", str(tmp_path / "installation/novelDownloader.exe"))
-    bundled = tmp_path / "installation/tools/tomato/TomatoNovelDownloader.exe"
+@pytest.mark.parametrize("layout", ["source", "portable", "internal", "onefile"])
+def test_bundled_tomato_fallback_preserves_explicit_disable(tmp_path, monkeypatch, layout):
+    fb._settings_path().unlink(missing_ok=True)
+    monkeypatch.setattr(fb.sys, "platform", "win32")
+    installation = tmp_path / "中文 installation"
+    monkeypatch.setattr(fb, "__file__", str(installation / "fanqie_bridge.py"))
+    monkeypatch.setattr(fb.sys, "frozen", layout != "source", raising=False)
+    monkeypatch.setattr(fb.sys, "executable", str(installation / "novelDownloader.exe"))
+    bundle_root = tmp_path / "extracted" if layout == "onefile" else installation / "_internal"
+    monkeypatch.setattr(fb.sys, "_MEIPASS", str(bundle_root), raising=False)
+    if layout == "source":
+        bundled = installation / "packaging/vendor/tomato/TomatoNovelDownloader.exe"
+    elif layout == "portable":
+        bundled = installation / "tools/tomato/TomatoNovelDownloader.exe"
+    else:
+        bundled = bundle_root / "tools/tomato/TomatoNovelDownloader.exe"
     bundled.parent.mkdir(parents=True)
     bundled.write_bytes(b"MZ")
     assert fb.load_exe_path() == str(bundled)
+    provider = fb.configured_provider()
+    assert provider.exe_path == str(bundled)
+    fb.shutdown_providers()
+    custom = installation / "custom.exe"
+    custom.parent.mkdir(parents=True, exist_ok=True)
+    custom.write_bytes(b"MZ")
+    fb.save_exe_path(str(custom))
+    assert fb.load_exe_path() == str(custom)
     fb.write_json(fb._settings_path(), {"tomato_exe": str(tmp_path / "missing.exe")})
     assert fb.load_exe_path() == str(bundled)
     fb.save_exe_path("")
+    assert fb.configured_provider() is None
+
+
+def test_non_windows_source_does_not_enable_bundled_windows_exe(tmp_path, monkeypatch):
+    fb._settings_path().unlink(missing_ok=True)
+    monkeypatch.setattr(fb.sys, "frozen", False, raising=False)
+    monkeypatch.setattr(fb.sys, "platform", "linux")
+    monkeypatch.setattr(fb, "__file__", str(tmp_path / "fanqie_bridge.py"))
+    bundled = tmp_path / "packaging/vendor/tomato/TomatoNovelDownloader.exe"
+    bundled.parent.mkdir(parents=True)
+    bundled.write_bytes(b"MZ")
     assert fb.configured_provider() is None
 
 

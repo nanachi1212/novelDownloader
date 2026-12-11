@@ -1,5 +1,6 @@
 """Isolate even collection-time adapter imports from real application data."""
 import os
+import json
 import tempfile
 
 import pytest
@@ -22,4 +23,8 @@ def pytest_unconfigure(config):
 
 @pytest.fixture(autouse=True)
 def isolated_app_data(monkeypatch, tmp_path):
-    monkeypatch.setenv("NOVELDOWNLOADER_DATA_DIR", str(tmp_path / "profile"))
+    profile = tmp_path / "profile"
+    profile.mkdir(exist_ok=True)
+    # Unit tests must not launch the real bundled full-text provider.
+    (profile / "fanqie_bridge.json").write_text(json.dumps({"tomato_exe": ""}), encoding="utf-8")
+    monkeypatch.setenv("NOVELDOWNLOADER_DATA_DIR", str(profile))

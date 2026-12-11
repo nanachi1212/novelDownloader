@@ -61,6 +61,7 @@ Tomato bridge 是**選用功能**，預設仍使用原本的 Web reader：
 - 只有 Web 僅提供預覽、或目錄未標示為公開的章節，才會交給你指定的 [TomatoNovelDownloader](https://github.com/zhongbai2333/Tomato-Novel-Downloader) EXE 取得完整正文；目錄未標示公開的章節會直接交給它，不會先嘗試 Web。同一次下載可以混合 Web 與 bridge 章節，輸出的章節順序不變。
 - 取得的正文會寫入 novelDownloader 原本的章節快取，之後的 TXT／EPUB 輸出與 cache／續傳都與其他章節相同。已在快取內的章節重跑時不會再啟動 bridge。
 - Windows 打包會內附 TomatoNovelDownloader v2.4.15（MIT 授權），自動使用 `tools/tomato/TomatoNovelDownloader.exe`。新設定不需另行下載；舊設定的 EXE 已遺失時會改用內附工具。手動停用橋接的設定仍會保留。
+- 在 Windows 直接執行原始碼時，也會自動使用專案內的 `packaging/vendor/tomato/TomatoNovelDownloader.exe`；PyInstaller 打包則同時支援 EXE 旁與 bundle 解壓目錄的工具路徑。
 - 程式在本機 `127.0.0.1` 啟動該 EXE 的 `--server`（資料放在使用者資料夾的 `fanqie-bridge`）。如果預設埠 18423 已有你自己啟動的實例，本程式會改用另一個埠，不會使用也不會結束你的實例；取消下載時只會取消對應的 Tomato 任務，該程序會保留到關閉本程式時才結束；結束時只會結束自己啟動的那一個。
 - 這只是「完整正文 provider」：本程式不繞過付費、SVIP、登入或平台權限，能否取得完整正文取決於網站當下的回應與你指定的工具。
 
