@@ -115,8 +115,12 @@ python -m pip install -r requirements-dev.txt
 python -m pytest
 ```
 
-打包 Windows GUI：
+打包 Windows GUI（用 Python 3.13，與 `requirements-dev.lock` 和 CI 相同；實測用 Python 3.14 打包的版本開啟後會立即結束）：
 
 ```powershell
-python -m PyInstaller gui_launcher.py --onefile --windowed --noconfirm --name novelDownloader-vX.Y.Z --add-data "sites;sites" --hidden-import curl_cffi
+py -3.13 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install --require-hashes -r requirements-dev.lock
+.\.venv\Scripts\python.exe -m PyInstaller novelDownloader.spec --noconfirm --clean
 ```
+
+產物是 `dist\novelDownloader\` 資料夾，已內附 `packaging/vendor/tomato` 的 TomatoNovelDownloader。把它改名為 `novelDownloader-vX.Y.Z-fanqie-win64` 放到專案根目錄，`啟動小說下載器.bat` 會自動開啟最新的一版。
