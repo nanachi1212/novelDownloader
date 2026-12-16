@@ -403,6 +403,20 @@ def test_oop_tw_paginated_catalog_is_sorted_and_expanded():
     assert adapter.catalog_page_urls(catalog, book_url) == [book_url + "?p=2"]
 
 
+def test_oop_tw_sorts_number_only_chapter_titles():
+    book_url = "https://www.oop.tw/abooka/a33689972a/"
+    adapter = get_adapter(book_url)
+    catalog = """
+    <ul id="ul_all_chapters">
+      <li><a href="/areada/a33689972a/a438081a.html">028</a></li>
+      <li><a href="/areada/a33689972a/a438083a.html">030</a></li>
+      <li><a href="/areada/a33689972a/a438082a.html">029</a></li>
+    </ul>
+    """
+    book = adapter.parse_catalog_page(catalog, book_url)
+    assert [chapter.title for chapter in book.chapters] == ["028", "029", "030"]
+
+
 def test_oop_tw_chapter_uses_article_and_removes_site_separator():
     adapter = get_adapter("https://www.oop.tw/abooka/a31674962a/")
     chapter = """

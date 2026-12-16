@@ -23,6 +23,7 @@ _CHINESE_UNITS = {"十": 10, "百": 100, "千": 1000, "萬": 10000, "万": 10000
 _CHAPTER_NUMBER_RE = re.compile(
     r"第\s*([0-9０-９一二三四五六七八九十百千万萬兩两零〇]+)\s*[章节節回話话]"
 )
+_NUMBER_ONLY_CHAPTER_RE = re.compile(r"([0-9０-９]+)")
 
 
 def _chapter_number(value: str) -> int | None:
@@ -150,7 +151,10 @@ class RuleAdapter(GenericAdapter):
         if catalog.get("sort") == "chapter_number":
             numbered = []
             for index, chapter in enumerate(chapters):
-                match = _CHAPTER_NUMBER_RE.search(chapter.title)
+                match = (
+                    _CHAPTER_NUMBER_RE.search(chapter.title)
+                    or _NUMBER_ONLY_CHAPTER_RE.fullmatch(chapter.title)
+                )
                 number = _chapter_number(match.group(1)) if match else None
                 if number is None:
                     numbered = []
