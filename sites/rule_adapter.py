@@ -143,6 +143,26 @@ class RuleAdapter(GenericAdapter):
             chapters.append(Chapter(chapter_title, chapter_url))
 
         if not chapters:
+            page_title = soup.title.get_text(" ", strip=True) if soup.title else ""
+            if page_title.rstrip(" .…") in {"請稍候", "请稍候"}:
+                raise ValueError(
+                    f"{self.rule_id} 回傳「請稍候」中繼頁，未取得章節清單。"
+                    "請先確認瀏覽器能開啟目錄，再重試。"
+                )
+            page_summary = " ".join(soup.get_text(" ", strip=True).split())[:500]
+            gate_markers = (
+                "cloudflare",
+                "just a moment",
+                "attention required",
+                "error 520",
+                "please enable cookies",
+                "unable to access",
+            )
+            if any(marker in f"{page_title} {page_summary}".casefold() for marker in gate_markers):
+                raise ValueError(
+                    f"{self.rule_id} 目錄頁目前回傳 Cloudflare 驗證或伺服器錯誤頁，"
+                    "未取得章節清單。請稍後再試。"
+                )
             raise ValueError(
                 catalog.get("empty_error")
                 or f"{self.rule_id} 目錄頁找不到章節連結，網站版型可能已改"
@@ -211,11 +231,27 @@ class RuleAdapter(GenericAdapter):
             for pattern in self.rule.get("content", {}).get("remove_text_regex", ())
         ]
         if not patterns:
-            return text
-        return "\n\n".join(
+            return self._reverse_detected_tail(text)
+        text = "\n\n".join(
             line for line in text.split("\n\n")
             if not any(pattern.fullmatch(line.strip()) for pattern in patterns)
         )
+        return self._reverse_detected_tail(text)
+
+    def _reverse_detected_tail(self, text: str) -> str:
+        content = self.rule.get("content", {})
+        markers = content.get("reverse_tail_markers")
+        if not markers:
+            return text
+
+        paragraphs = text.split("\n\n")
+        run_length = max(2, int(content.get("reverse_tail_min_run", 3)))
+        for start in range(len(paragraphs) - run_length + 1):
+            if all(paragraph.lstrip()[:1] in markers for paragraph in paragraphs[start:start + run_length]):
+                for index in range(start, len(paragraphs)):
+                    paragraphs[index] = paragraphs[index][::-1]
+                break
+        return "\n\n".join(paragraphs)
 
 
 class FanqieLinkRuleAdapter(FanqieAdapter):

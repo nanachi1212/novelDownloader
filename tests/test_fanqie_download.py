@@ -93,6 +93,14 @@ def test_reader_paragraph_breaks_survive_html_flattening():
     assert body == "人在这里" * 12 + "\n下段"
 
 
+def test_numeric_heavy_body_uses_the_only_complete_mapping():
+    expected = "人在这里" * 22 + "1" * 10 + "DD"
+    raw = "".join(chr(0xE3E8 + CHARSETS[0].index(char)) for char in expected)
+    assert decode_chapter(raw).text == expected
+    with pytest.raises(DecodeFailed):
+        decode_chapter(raw + "\uf000", preferred_mode=0)
+
+
 def test_pua_encoded_chapter_heading_is_removed_after_decoding():
     adapter = _adapter()
     adapter.chapter_source_url(_reader(), READER_URL)

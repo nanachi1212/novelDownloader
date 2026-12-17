@@ -1,3 +1,5 @@
+import pytest
+
 from sites import get_adapter
 from sites.book8 import Book8Adapter
 from sites.czbooks import CzbooksAdapter
@@ -415,6 +417,43 @@ def test_oop_tw_sorts_number_only_chapter_titles():
     """
     book = adapter.parse_catalog_page(catalog, book_url)
     assert [chapter.title for chapter in book.chapters] == ["028", "029", "030"]
+
+
+def test_oop_tw_reverses_only_the_detected_reversed_chapter_tail():
+    adapter = get_adapter("https://www.oop.tw/abooka/a33689972a/")
+    chapter = """
+    <article id="article">
+      <p>這是正常段落。</p>
+      <p>？？！</p>
+      <p>這句仍然正常。</p>
+      <p>。文反轉</p>
+      <p>。序順第二</p>
+      <p>。序順第段三第</p>
+      <p>尾巴沒有標點</p>
+    </article>
+    """
+    assert adapter.parse_chapter(chapter, "第1章 測試") == (
+        "這是正常段落。\n\n？？！\n\n這句仍然正常。\n\n"
+        "轉反文。\n\n二第順序。\n\n第三段第順序。\n\n點標有沒巴尾"
+    )
+
+
+def test_oop_tw_distinguishes_cloudflare_error_from_a_changed_catalog_layout():
+    adapter = get_adapter("https://www.oop.tw/abooka/a33689972a/")
+    error_page = """
+    <html><head><title>oop.tw | 520: Web server is returning an unknown error</title></head>
+    <body><h1>Error 520</h1><p>There is an unknown connection issue between Cloudflare and the origin.</p></body></html>
+    """
+    with pytest.raises(ValueError, match="Cloudflare 驗證或伺服器錯誤頁"):
+        adapter.parse_catalog_page(error_page, "https://www.oop.tw/abooka/a33689972a/")
+
+
+def test_oop_tw_reports_localized_wait_page_with_no_catalog():
+    url = "https://www.oop.tw/abooka/a33689972a/"
+    adapter = get_adapter(url)
+    wait_page = "<title>請稍候…</title><div id='w'>請稍候…</div>"
+    with pytest.raises(ValueError, match="回傳「請稍候」中繼頁，未取得章節清單"):
+        adapter.parse_catalog_page(wait_page, url)
 
 
 def test_oop_tw_chapter_uses_article_and_removes_site_separator():
