@@ -101,6 +101,15 @@ def test_numeric_heavy_body_uses_the_only_complete_mapping():
         decode_chapter(raw + "\uf000", preferred_mode=0)
 
 
+@pytest.mark.parametrize("expected", [
+    "地" * 65 + "在" * 16 + "许信己" + "1" * 13 + "D" * 3,
+    "地" * 73 + "在" * 16 + "许信己" + "1" * 4 + "D" * 4,
+], ids=["numeric-heavy", "mixed-latin"])
+def test_complete_mapping_can_win_with_strong_evidence_against_the_other_table(expected):
+    raw = "".join(chr(0xE3E8 + CHARSETS[0].index(char)) for char in expected)
+    assert decode_chapter(raw).text == expected
+
+
 def test_pua_encoded_chapter_heading_is_removed_after_decoding():
     adapter = _adapter()
     adapter.chapter_source_url(_reader(), READER_URL)

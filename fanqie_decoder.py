@@ -71,22 +71,27 @@ def decode_chapter(text: str, preferred_mode: int | None = None) -> DecodeResult
         return DecodeResult(decoded, preferred_mode, len(pua))
     if len(pua) < 20:
         raise DecodeFailed("DECODE_FAILED: too little PUA text to select a mapping mode")
-    complete_mappings = []
+    mapping_stats = []
     for mode in (0, 1):
         mapped = decode_pua("".join(pua), mode)
-        unknown = sum(_is_pua(char) for char in mapped)
+        unknown = len({char for char in mapped if _is_pua(char)})
         han = sum(0x3400 <= ord(char) <= 0x9FFF for char in mapped)
         latin = sum(char.isascii() and char.isalpha() for char in mapped)
-        han_ratio = han / len(pua)
-        if unknown == 0:
-            complete_mappings.append((mode, han_ratio, latin / len(pua)))
+        mapping_stats.append((mode, unknown, han / len(pua), latin / len(pua)))
+    complete_mappings = [(mode, han_ratio, latin_ratio)
+                         for mode, unknown, han_ratio, latin_ratio in mapping_stats if not unknown]
     candidates = [(mode, han_ratio) for mode, han_ratio, latin_ratio in complete_mappings
                   if han_ratio >= 0.90 and latin_ratio <= 0.03]
     if not candidates and len(complete_mappings) == 1:
         # Numeric-heavy chapters can fall below the usual Han threshold even
         # when only one table covers every character.
         mode, han_ratio, latin_ratio = complete_mappings[0]
-        if han_ratio >= 0.85 and latin_ratio <= 0.03:
+        _, other_unknown, _, other_latin_ratio = mapping_stats[1 - mode]
+        # For text with more numbers or Roman letters, require independent
+        # evidence against the other table instead of trusting a coverage tie.
+        clearly_wrong_alternative = other_unknown >= 3 and other_latin_ratio - latin_ratio >= 0.08
+        if ((han_ratio >= 0.85 and latin_ratio <= 0.03)
+                or (clearly_wrong_alternative and han_ratio >= 0.80 and latin_ratio <= 0.04)):
             candidates.append((mode, han_ratio))
     if len(candidates) == 1:
         mode = candidates[0][0]

@@ -10,6 +10,7 @@ from pathlib import Path
 
 from bs4 import BeautifulSoup
 
+from fanqie_bridge import TOMATO_FAILED_CHAPTER
 from fanqie_decoder import DecodeFailed, decode_chapter
 from fetcher import FetchError, Fetcher
 from state_io import read_json, write_json
@@ -313,8 +314,8 @@ class FanqieAdapter(SiteAdapter):
                        {"book_id": self._book_id, "mode": self._decoder_mode})
 
     def retryable_parse_error(self, error):
-        if isinstance(error, WebPreviewOnly) and self.full_text_provider_active:
-            return False  # 已有 provider 可補完整正文,不必為確定的預覽白等重試
+        if self.full_text_provider_active and self.full_text_fallback_reason(error):
+            return False
         return isinstance(error, (FanqieError, DecodeFailed)) and not isinstance(error, AccessVerificationRequired)
 
     def default_full_text_provider(self):
@@ -338,6 +339,14 @@ class FanqieAdapter(SiteAdapter):
 
     def is_preview_only_error(self, error):
         return isinstance(error, WebPreviewOnly)
+
+    def full_text_fallback_reason(self, error):
+        if isinstance(error, DecodeFailed):
+            return "Web 正文解碼無法確認"
+        return super().full_text_fallback_reason(error)
+
+    def is_complete_chapter_text(self, text):
+        return text.strip() != TOMATO_FAILED_CHAPTER and super().is_complete_chapter_text(text)
 
     def provider_items(self, chapter):
         """The directory entries a provider must return for one pipeline chapter."""

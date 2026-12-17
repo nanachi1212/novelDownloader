@@ -570,9 +570,10 @@ def download_novel(url, output_dir, title_override="", delay=2.0, callback=None,
 
     def cached_text(chapter, idx):
         try:
-            return (cache / adapter.chapter_cache_filename(chapter, idx)).read_text(encoding="utf-8").strip()
+            text = (cache / adapter.chapter_cache_filename(chapter, idx)).read_text(encoding="utf-8").strip()
         except (OSError, UnicodeError):
             return ""
+        return text if adapter.is_complete_chapter_text(text) else ""
 
     # 已在快取的章節照常讀快取;其餘由 provider 章節等 Web 章節跑完後一併處理。
     provider_pending = [(n, jobs[n - 1][0], jobs[n - 1][1]) for n in sorted(provider_wanted)
@@ -610,12 +611,7 @@ def download_novel(url, output_dir, title_override="", delay=2.0, callback=None,
         if cancel_check and cancel_check():
             raise Cancelled("使用者中止,已下載的章節保留在快取,重跑會續傳")
         cache_file = cache / adapter.chapter_cache_filename(ch, idx)
-        content = ""
-        if cache_file.exists():
-            try:
-                content = cache_file.read_text(encoding="utf-8").strip()
-            except (OSError, UnicodeError):
-                content = ""
+        content = cached_text(ch, idx)
         if not content:
             active_fetcher = worker_fetcher()
             def on_retry(attempt, attempts, wait, error):
@@ -630,8 +626,9 @@ def download_novel(url, output_dir, title_override="", delay=2.0, callback=None,
                 # 交由呼叫端決定是否中止整本;絕不能讓單一章節的 ValueError 弄垮整批下載。
                 return n, idx, ch.title, None, False, str(exc)
             except Exception as exc:
-                if provider is not None and adapter.is_preview_only_error(exc):
-                    return n, idx, ch.title, deferred, False, ""
+                reason = adapter.full_text_fallback_reason(exc) if provider is not None else ""
+                if reason:
+                    return n, idx, ch.title, deferred, False, reason
                 raise
             if is_generic and n == 1 and len(content) < 80:
                 raise ValueError(
@@ -658,8 +655,8 @@ def download_novel(url, output_dir, title_override="", delay=2.0, callback=None,
                 if cache_file is deferred:
                     # 尚未完成,provider 成功時才計入進度
                     provider_pending.append((n, idx, jobs[n - 1][1]))
-                    callback("chapter", completed, total,
-                             f"第{idx}章 Web 僅提供預覽,改由本機 provider 取得")
+                    callback("provider", 0, 1,
+                             f"第{idx}章 {error},改由本機 provider 取得")
                     continue
                 completed += 1
                 if error:
@@ -701,9 +698,10 @@ def download_novel(url, output_dir, title_override="", delay=2.0, callback=None,
             raise
         for n, idx, ch in provider_pending:
             text = join_pages([bodies[item.item_id] for item in adapter.provider_items(ch)])
-            if not text.strip():
-                save_progress(cache, status="error", last_error=f"provider 回傳空正文:第{idx}章")
-                raise ProviderError(f"provider 回傳空正文：第{idx}章 {ch.title}")
+            if not adapter.is_complete_chapter_text(text):
+                message = f"provider 回傳空正文或下載失敗提示：第{idx}章 {ch.title}"
+                save_progress(cache, status="error", last_error=message)
+                raise ProviderError(message)
             cache_file = cache / adapter.chapter_cache_filename(ch, idx)
             atomic_write_text(cache_file, text)
             results[n - 1] = (ch.title, cache_file)
@@ -732,9 +730,12 @@ def download_novel(url, output_dir, title_override="", delay=2.0, callback=None,
                 remaining.append((idx, ch.title))
                 continue
             except Exception as exc:
-                if provider is not None and adapter.is_preview_only_error(exc):
+                reason = adapter.full_text_fallback_reason(exc) if provider is not None else ""
+                if reason:
                     counted.add(n)
                     provider_pending.append((n, idx, ch))
+                    callback("provider", 0, 1,
+                             f"第{idx}章 {reason},改由本機 provider 取得")
                     continue
                 raise
             adapter.save_cache_state(cache)

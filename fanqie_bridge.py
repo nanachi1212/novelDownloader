@@ -38,6 +38,7 @@ CHAPTER_RULE_RE = re.compile(r"^-{20,}\s*$")
 VOLUME_TITLE_RE = re.compile(r"^【第[^】]{1,20}[卷部篇集][:：][^】]*】$")
 BOOK_ID_LINE_RE = re.compile(r"^book_id=(\d+)\s*$", re.M)
 FAILED_STATES = {"failed", "canceled", "cancelled", "error"}
+TOMATO_FAILED_CHAPTER = "[本章下载失败]"
 
 
 class ProviderError(RuntimeError):
@@ -180,6 +181,8 @@ def parse_tomato_txt(text, chapters):
                          or (not last and VOLUME_TITLE_RE.match(block[-1].strip()))):
             block.pop()
         body = "\n\n".join(line.strip() for line in block if line.strip())
+        if body == TOMATO_FAILED_CHAPTER:
+            raise ProviderError(f"Tomato 將章節「{chapter.title}」標為下載失敗，未保存。")
         if not body:
             raise ProviderError(f"Tomato 輸出的章節「{chapter.title}」沒有正文，未保存。")
         result[chapter.item_id] = body
@@ -212,14 +215,20 @@ class TomatoBridgeProvider(FullTextProvider):
     name = "tomato-bridge"
 
     def __init__(self, exe_path, root=None, port=DEFAULT_PORT, port_scan=PORT_SCAN,
-                 startup_timeout=90.0, poll_interval=2.0, spawn=None):
+                 startup_timeout=90.0, poll_interval=2.0, spawn=None, *, prewarm_timeout=240.0):
         self.exe_path = str(exe_path)
         self.root = Path(root) if root else prepare_app_data() / "fanqie-bridge"
         self.port = port
         self.port_scan = port_scan
         self.startup_timeout = startup_timeout
+        self.prewarm_timeout = prewarm_timeout
         self.poll_interval = poll_interval
         self._spawn = spawn or subprocess.Popen
+        # The service is plain HTTP on loopback. Do not load proxy, TLS or redirect handlers.
+        self._opener = urllib.request.OpenerDirector()
+        self._opener.add_handler(urllib.request.HTTPHandler())
+        self._opener.add_handler(urllib.request.HTTPDefaultErrorHandler())
+        self._opener.add_handler(urllib.request.HTTPErrorProcessor())
         self._proc = None
         self._base = None
         self._server_lock = threading.RLock()  # serializes startups only
@@ -273,7 +282,7 @@ class TomatoBridgeProvider(FullTextProvider):
                 lines.append(f"{key}: {value}")
         path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
-    def _ensure_running(self, cancel_check=None):
+    def _ensure_running(self, cancel_check=None, progress=None):
         with self._server_lock:
             if self._proc is not None and self._proc.poll() is None and self._base:
                 return
@@ -301,7 +310,7 @@ class TomatoBridgeProvider(FullTextProvider):
                 self._proc = proc
             base = f"http://127.0.0.1:{port}"
             try:
-                self._wait_ready(proc, base, cancel_check)
+                self._wait_ready(proc, base, cancel_check, progress)
                 with self._proc_lock:
                     if self._closed.is_set():
                         raise ProviderCancelled("Tomato bridge 已關閉。")
@@ -310,8 +319,10 @@ class TomatoBridgeProvider(FullTextProvider):
                 self._stop_process()
                 raise
 
-    def _wait_ready(self, proc, base, cancel_check):
+    def _wait_ready(self, proc, base, cancel_check, progress):
         deadline = time.monotonic() + self.startup_timeout
+        prewarm_deadline = None
+        last_error = None
         while True:
             if self._closed.is_set() or (cancel_check and cancel_check()):
                 raise ProviderCancelled("使用者中止，Tomato bridge 啟動已取消。")
@@ -319,17 +330,26 @@ class TomatoBridgeProvider(FullTextProvider):
                 raise ProviderError(f"Tomato EXE 啟動後立即結束（代碼 {proc.poll()}），詳見 {self.root / 'bridge.log'}")
             try:
                 status = self._request("GET", "/api/status", base=base, timeout=3)
-            except ProviderError:
+            except ProviderError as exc:
+                last_error = str(exc)
                 status = None
             if isinstance(status, dict):
+                if not _same_path(status.get("save_dir"), self.library_dir):
+                    raise ProviderError("連到的 Tomato 服務不是本程式啟動的實例（儲存位置不符），已停止。")
                 if status.get("prewarm_error"):
                     raise ProviderError(f"Tomato 預熱失敗：{status['prewarm_error']}")
                 if not status.get("prewarm_in_progress"):
-                    if not _same_path(status.get("save_dir"), self.library_dir):
-                        raise ProviderError("連到的 Tomato 服務不是本程式啟動的實例（儲存位置不符），已停止。")
                     return
-            if time.monotonic() > deadline:
-                raise ProviderError(f"等待 Tomato 服務就緒逾時（{self.startup_timeout:.0f} 秒）。")
+                if prewarm_deadline is None:
+                    prewarm_deadline = time.monotonic() + self.prewarm_timeout
+                    if progress:
+                        progress("[Tomato] 本機服務已啟動，正在等待預熱")
+            if prewarm_deadline is not None:
+                if time.monotonic() > prewarm_deadline:
+                    raise ProviderError(f"Tomato 本機服務已啟動，但預熱逾時（{self.prewarm_timeout:.0f} 秒）。")
+            elif time.monotonic() > deadline:
+                detail = f"最後錯誤：{last_error}" if last_error else ""
+                raise ProviderError(f"等待 Tomato 本機 HTTP 服務逾時（{self.startup_timeout:.0f} 秒）。{detail}")
             time.sleep(0.5)
 
     def _stop_process(self):
@@ -360,7 +380,7 @@ class TomatoBridgeProvider(FullTextProvider):
             url, data=data, method=method,
             headers={"Content-Type": "application/json"} if data is not None else {})
         try:
-            with urllib.request.urlopen(request, timeout=timeout) as response:
+            with self._opener.open(request, timeout=timeout) as response:
                 body = response.read().decode("utf-8")
         except (urllib.error.URLError, OSError, UnicodeError) as exc:
             raise ProviderError(f"Tomato 服務沒有回應（{path}）：{exc}") from exc
@@ -383,7 +403,7 @@ class TomatoBridgeProvider(FullTextProvider):
             if self._closed.is_set() or (cancel_check and cancel_check()):
                 raise ProviderCancelled("使用者中止，已取消等待 Tomato bridge。")
         try:
-            self._ensure_running(cancel_check)
+            self._ensure_running(cancel_check, progress)
             result = {}
             for run in runs:
                 result.update(self._run_range(book_id, run, cancel_check, progress))

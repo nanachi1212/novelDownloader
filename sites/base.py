@@ -101,6 +101,14 @@ class SiteAdapter:
         """parse_chapter 拋出的錯誤是否代表「Web 只有預覽」。"""
         return False
 
+    def full_text_fallback_reason(self, error: Exception) -> str:
+        """說明為何改用本機 provider；空字串代表沿用原有錯誤處理。"""
+        return "Web 僅提供預覽" if self.is_preview_only_error(error) else ""
+
+    def is_complete_chapter_text(self, text: str) -> bool:
+        """判斷快取或本機 provider 的正文是否能納入輸出。"""
+        return bool(text.strip())
+
     def provider_items(self, chapter: Chapter) -> list:
         """交給 provider 的章節項目(fanqie_bridge.ProviderChapter 列表)。"""
         raise NotImplementedError

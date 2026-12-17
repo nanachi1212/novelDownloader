@@ -1,10 +1,12 @@
 """Fanqie full-text provider tests.  No third-party EXE, network or real story text."""
 import json
 import socket
+import ssl
 import time
 from pathlib import Path
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
 
 import pytest
@@ -12,6 +14,7 @@ import pytest
 import downloader_task
 import fanqie_bridge as fb
 from downloader_task import Cancelled
+from fanqie_decoder import CHARSETS
 from fetcher import FetchError
 from sites.fanqie import AccessVerificationRequired, FanqieAdapter
 from test_fanqie_download import BOOK_ID, BOOK_URL, PUBLIC, RAW, _directory, _item, _meta, _reader
@@ -66,6 +69,12 @@ def test_parse_tomato_txt_fails_closed():
         fb.parse_tomato_txt(tomato_txt(BOOK_ID, [("第1章 甲", [])]), chapters_of(("1", "第1章 甲", 1)))
     with pytest.raises(fb.ProviderError, match="分隔線"):
         fb.parse_tomato_txt("第1章 甲\n\n甲文\n", chapters_of(("1", "第1章 甲", 1)))
+
+
+def test_tomato_failure_placeholder_is_not_chapter_text():
+    text = tomato_txt(BOOK_ID, [("第1章 甲", ["[本章下载失败]"])])
+    with pytest.raises(fb.ProviderError, match="下載失敗"):
+        fb.parse_tomato_txt(text, chapters_of(("1", "第1章 甲", 1)))
 
 
 # --- fake Tomato server ----------------------------------------------------
@@ -231,6 +240,55 @@ def test_bridge_keeps_other_config_keys_and_patches_its_own(tmp_path, exe):
     assert "max_workers: 1" in config
     assert "novel_format: txt" in config and "novel_format: epub" not in config
     assert "ask_format_after_download: true" in config
+
+
+def test_bridge_uses_loopback_even_when_the_system_has_an_http_proxy(tmp_path, exe, monkeypatch):
+    monkeypatch.setenv("http_proxy", f"http://127.0.0.1:{free_port()}")
+    monkeypatch.delenv("no_proxy", raising=False)
+    monkeypatch.delenv("NO_PROXY", raising=False)
+    monkeypatch.setattr(fb.urllib.request, "_opener", None)
+    provider = make_provider(tmp_path, exe, FakeTomato(BOOK), startup_timeout=0.05)
+    try:
+        assert provider.fetch_chapters(BOOK_ID, chapters_of(("1", "第1章 標題1", 1))) == {
+            "1": "正文1甲\n\n正文1乙",
+        }
+    finally:
+        provider.close()
+
+
+def test_loopback_bridge_does_not_initialize_a_tls_context(tmp_path, exe, monkeypatch):
+    def unavailable_tls(*_args):
+        raise FileNotFoundError("OS certificate store unavailable")
+
+    monkeypatch.setattr(ssl, "_create_default_https_context", unavailable_tls)
+    provider = make_provider(tmp_path, exe, FakeTomato(BOOK))
+    try:
+        assert provider.fetch_chapters(BOOK_ID, chapters_of(("1", "第1章 標題1", 1))) == {
+            "1": "正文1甲\n\n正文1乙",
+        }
+    finally:
+        provider.close()
+
+
+def test_bridge_gives_a_listening_server_time_to_finish_prewarm(tmp_path, exe, monkeypatch):
+    provider = make_provider(tmp_path, exe, FakeTomato(BOOK), startup_timeout=1)
+    elapsed = 0.0
+
+    def sleep(seconds):
+        nonlocal elapsed
+        elapsed += seconds
+
+    def request(*_args, **_kwargs):
+        return {"prewarm_in_progress": elapsed < 2, "save_dir": str(provider.library_dir)}
+
+    clock = SimpleNamespace(monotonic=lambda: elapsed, sleep=sleep)
+    monkeypatch.setattr(fb, "time", clock)
+    monkeypatch.setattr(provider, "_request", request)
+    try:
+        provider._ensure_running()
+        assert elapsed == 2
+    finally:
+        provider.close()
 
 
 def test_bridge_reuses_one_process_and_splits_non_consecutive_ranges(tmp_path, exe):
@@ -529,6 +587,28 @@ def test_web_preview_only_body_falls_back_to_provider_only_when_configured(pipel
     assert provider.calls == [(BOOK_ID, [("101", "第1章", 1)])]
 
 
+@pytest.mark.parametrize("body", ["在" * 84 + "1" * 14 + "D" * 2,
+                                  "在" * 93 + "1" * 3 + "D" * 4],
+                         ids=["low-han-ratio", "high-latin-ratio"])
+def test_undecodable_web_body_uses_the_provider_once(pipeline, body):
+    raw = "".join(chr(0xE3E8 + CHARSETS[0].index(char)) for char in body)
+    pipeline["directory"] = _directory(_item("101"))
+    pipeline["reader"]["101"] = _reader(content=f"<p>{raw}</p>")
+    with pytest.raises(FetchError, match="DECODE_FAILED"):
+        pipeline["run"](end=1)
+
+    pipeline["reader_calls"].clear()
+    provider = ScriptedProvider({"101": body})
+    messages = []
+    output = pipeline["run"](end=1, full_text_provider=provider, callback=lambda *a: messages.append(a))
+
+    assert pipeline["reader_calls"] == ["101"]
+    assert provider.calls == [(BOOK_ID, [("101", "第1章", 1)])]
+    text = output.read_text(encoding="utf-8")
+    assert body in text and raw not in text
+    assert any(stage == "provider" and "解碼" in message for stage, _, _, message in messages)
+
+
 def test_deferred_preview_chapter_is_counted_once(pipeline, tmp_path):
     pipeline["directory"] = _directory({**_item("101"), "title": "第1章"})
     pipeline["reader"]["101"] = _reader(content="<p>短</p>", chapterWordNumber=2000, **PUBLIC)
@@ -589,6 +669,19 @@ def test_provider_errors_and_cancel_do_not_cache_or_finish(pipeline, tmp_path):
     with pytest.raises(fb.ProviderError, match="空正文"):
         pipeline["run"](full_text_provider=ScriptedProvider({"202": "  "}))
     assert not cache_file.exists()
+
+
+def test_cached_tomato_failure_placeholder_is_refetched(pipeline, tmp_path):
+    cache_file = tmp_path / "cache" / BOOK_ID / "202.txt"
+    cache_file.parent.mkdir(parents=True)
+    cache_file.write_text("[本章下载失败]", encoding="utf-8")
+    provider = ScriptedProvider({"202": "完整正文"})
+
+    output = pipeline["run"](full_text_provider=provider)
+
+    assert provider.calls == [(BOOK_ID, [("202", "第2章", 2)])]
+    assert cache_file.read_text(encoding="utf-8") == "完整正文"
+    assert "[本章下载失败]" not in output.read_text(encoding="utf-8")
 
 
 def test_provider_is_ignored_for_other_sites():
