@@ -1,3 +1,5 @@
+import io
+import json
 from unittest.mock import Mock
 
 import pytest
@@ -51,5 +53,35 @@ def test_oop_regular_html_does_not_open_browser(monkeypatch):
         with pytest.raises(OopBrowserError, match="HTTPS 網域"):
             fetcher.get("https://example.org/areada/123/")
         notices.assert_not_called()
+    finally:
+        fetcher.close()
+
+
+def test_oop_page_still_loading_is_not_read_as_a_complete_chapter(monkeypatch):
+    def page(loading, html):
+        return {"url": CHAPTER_URL, "title": "第1章", "loading": loading, "html": html}
+
+    pages = iter([page(True, "前半"), page(True, "前半"), page(False, "前半後半")])
+
+    class FakeSocket:
+        def __enter__(self): return self
+        def __exit__(self, *_args): pass
+        def send(self, message): self.request = json.loads(message)
+
+        def recv(self, timeout=None):
+            result = {}
+            if self.request["method"] == "Runtime.evaluate":
+                result = {"result": {"value": next(pages)}}
+            return json.dumps({"id": self.request["id"], "result": result})
+
+    targets = [{"type": "page", "webSocketDebuggerUrl": "ws://127.0.0.1/page"}]
+    monkeypatch.setattr(oop_browser.urllib.request, "urlopen",
+                        lambda *_args, **_kwargs: io.BytesIO(json.dumps(targets).encode()))
+    monkeypatch.setattr(oop_browser, "connect", lambda *_args, **_kwargs: FakeSocket())
+    monkeypatch.setattr(oop_browser.time, "sleep", lambda _seconds: None)
+    fetcher = OopFetcher(on_browser=Mock())
+    fetcher.browser = Mock(port=1)
+    try:
+        assert fetcher.get(CHAPTER_URL) == "前半後半"
     finally:
         fetcher.close()
