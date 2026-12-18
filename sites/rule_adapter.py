@@ -278,7 +278,10 @@ class RuleAdapter(GenericAdapter):
             if not paragraph:
                 return 0
             first, last = paragraph[0], paragraph[-1]
-            backwards = (first in markers) + (last in openers)
+            # A leading …… is ordinary forward hesitation, not reversal
+            # evidence; only stronger markers may authorize flipping (and
+            # overwriting) text that may already be correct.
+            backwards = (first in markers and first != "…") + (last in openers)
             forwards = (last in markers) + (first in openers)
             return (backwards > forwards) - (forwards > backwards)
 

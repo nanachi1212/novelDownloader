@@ -85,3 +85,42 @@ def test_oop_page_still_loading_is_not_read_as_a_complete_chapter(monkeypatch):
         assert fetcher.get(CHAPTER_URL) == "前半後半"
     finally:
         fetcher.close()
+
+
+def test_oop_transient_browser_failure_is_retried_per_chapter(monkeypatch):
+    # Regression (PR #27 review): OopBrowserError used to inherit RuntimeError
+    # directly, bypassing fetch_parsed_chapter's FetchError retry handling, so
+    # one transient browser failure aborted the whole book.
+    import downloader_task
+    from downloader_task import fetch_parsed_chapter
+    from sites.base import Chapter, SiteAdapter
+
+    monkeypatch.setattr(downloader_task.time, "sleep", lambda _seconds: None)
+
+    class FlakyBrowserFetcher:
+        def __init__(self):
+            self.calls = 0
+
+        def get(self, url, referer=None, retries=1):
+            self.calls += 1
+            if self.calls == 1:
+                raise OopBrowserError("無法讀取 oop.tw 的瀏覽器頁面：timed out")
+            return "chapter page"
+
+    class FakeAdapter(SiteAdapter):
+        def chapter_source_url(self, html, url):
+            return None
+
+        def next_page_url(self, html, url):
+            return None
+
+        def parse_chapter(self, html, title=""):
+            return "正文"
+
+    fetcher = FlakyBrowserFetcher()
+    content = fetch_parsed_chapter(
+        fetcher, FakeAdapter(), Chapter("第1章", CHAPTER_URL), 3)
+
+    assert content == "正文"
+    assert fetcher.calls == 2
+    assert issubclass(OopBrowserError, FetchError)

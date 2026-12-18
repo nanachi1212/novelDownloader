@@ -15,8 +15,13 @@ _WAIT_TITLE = re.compile(r"<title>\s*請稍候(?:…|\.{3})\s*</title>", re.I)
 _OP_HOSTS = {"www.oop.tw", "oop.tw"}
 
 
-class OopBrowserError(RuntimeError):
-    """The browser could not open a readable page for this book."""
+class OopBrowserError(FetchError):
+    """The browser could not open a readable page for this book.
+
+    A FetchError so transient navigation failures, page timeouts and
+    WebSocket disconnects go through the normal per-chapter retry and
+    failed-chapter handling instead of aborting the whole book.
+    """
 
 
 def _oop_address(url):

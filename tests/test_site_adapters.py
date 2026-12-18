@@ -463,6 +463,19 @@ def test_oop_tw_leaves_forward_text_with_stray_marker_lines_unchanged():
     assert adapter.repair_cached_text(text) == text
 
 
+def test_oop_tw_leading_ellipses_alone_do_not_reverse_forward_text():
+    # Regression (PR #28 review): three tail paragraphs opening with ……
+    # used to count as enough reversal evidence to flip the whole suffix,
+    # and the cache-repair hook then overwrote the correct cache with it.
+    adapter = get_adapter("https://www.oop.tw/abooka/a33689972a/")
+    forward = ["第一句。", "第二句。", "第三句。", "第四句。", "第五句。", "第六句。",
+               "……怎麼會這樣", "他低下頭", "……不可能", "他抬起頭", "……原來如此"]
+    text = "\n\n".join(forward)
+    assert adapter.repair_cached_text(text) == text
+    chapter = '<article id="article">' + "".join(f"<p>{p}</p>" for p in forward) + "</article>"
+    assert adapter.parse_chapter(chapter) == text
+
+
 @pytest.mark.parametrize("promo", [
     "ᴏᴏᴘ.ᴛᴡ 呈現最新的小說章節",
     "最新小說章節盡在o o p . t w",
