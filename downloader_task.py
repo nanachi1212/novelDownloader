@@ -9,10 +9,12 @@ import unicodedata
 import zipfile
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import ExitStack
 from pathlib import Path
 from urllib.parse import parse_qsl, urlparse
 
 from fanqie_bridge import ProviderCancelled, ProviderError
+from oop_browser import OopFetcher
 from fetcher import FetchError, Fetcher
 from sites import get_adapter
 from sites.base import Chapter, join_pages
@@ -423,6 +425,17 @@ def download_novel(url, output_dir, title_override="", delay=2.0, callback=None,
     start/end:1-based 章節範圍(含端點),None 表示不限
     cancel_check:回傳 True 時在章節邊界中止,拋出 Cancelled
     """
+    with ExitStack() as resources:
+        return _download_novel(
+            url, output_dir, title_override, delay, callback, start, end, cancel_check,
+            retries, output_format, filename_format, request_headers, timeout,
+            chapter_workers, full_text_provider, cookie_domain, resources=resources,
+        )
+
+
+def _download_novel(url, output_dir, title_override, delay, callback, start, end,
+                    cancel_check, retries, output_format, filename_format, request_headers,
+                    timeout, chapter_workers, full_text_provider, cookie_domain, *, resources):
     callback = callback or (lambda *a: None)
     adapter = get_adapter(url)
     provider = full_text_provider
@@ -432,8 +445,18 @@ def download_novel(url, output_dir, title_override="", delay=2.0, callback=None,
     request_headers = {**adapter.default_request_headers(), **(request_headers or {})}
     # Cookie 只送給所屬網域的 HTTPS 請求;未指定時以下載網址的網域為準。
     cookie_domain = cookie_domain or urlparse(url).hostname
-    fetcher = Fetcher(encoding=adapter.encoding, delay=delay, headers=request_headers, timeout=timeout,
-                      cookie_domain=cookie_domain)
+    fetch_options = dict(encoding=adapter.encoding, delay=delay, headers=request_headers,
+                         timeout=timeout, cookie_domain=cookie_domain)
+    if getattr(adapter, "rule_id", None) == "oop_tw":
+        fetcher = OopFetcher(
+            on_browser=lambda: callback("log", 0, 0, "oop.tw 回傳等待頁，改由瀏覽器載入。"),
+            **fetch_options,
+        )
+        resources.callback(fetcher.close)
+        adapter.is_generic = False
+        chapter_workers = 1  # The browser tab and its session must stay with this book.
+    else:
+        fetcher = Fetcher(**fetch_options)
     request_retries = min(retries, getattr(adapter, "max_request_retries", retries))
 
     callback("catalog", 0, 1, "正在抓取目錄...")
