@@ -110,6 +110,23 @@ def test_complete_mapping_can_win_with_strong_evidence_against_the_other_table(e
     assert decode_chapter(raw).text == expected
 
 
+def test_long_numeric_body_decodes_when_both_tables_cover_every_character():
+    # Arabic numerals lower the Han ratio below 0.90 even for the right table,
+    # while the wrong table turns many Han positions into Roman letters.
+    expected = ("他说我们在这里看了很多年" "她回到家里看见母亲在门口等她" "2026") * 8
+    raw = "".join(chr(0xE3E8 + CHARSETS[0].index(char)) for char in expected)
+    result = decode_chapter(raw)
+    assert (result.mode, result.text) == (0, expected)
+    assert decode_chapter(raw, preferred_mode=0).text == expected
+
+
+def test_short_body_does_not_silently_overrule_a_plausible_known_mode():
+    expected = "亲口口年家口他了等这亲门这我亲很说人我我他家他天天很了很们口这她多我这这很ST"
+    raw = "".join(chr(0xE3E9 + CHARSETS[1].index(char)) for char in expected)
+    with pytest.raises(DecodeFailed, match="DECODE_FAILED"):
+        decode_chapter(raw, preferred_mode=1)
+
+
 def test_pua_encoded_chapter_heading_is_removed_after_decoding():
     adapter = _adapter()
     adapter.chapter_source_url(_reader(), READER_URL)
