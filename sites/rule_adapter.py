@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urljoin, urlparse
 
@@ -24,6 +25,9 @@ _CHAPTER_NUMBER_RE = re.compile(
     r"第\s*([0-9０-９一二三四五六七八九十百千万萬兩两零〇]+)\s*[章节節回話话]"
 )
 _NUMBER_ONLY_CHAPTER_RE = re.compile(r"([0-9０-９]+)")
+# NFKC folds full-width and mathematical letters but not these small capitals.
+_SMALL_CAPITALS = str.maketrans("ᴀʙᴄᴅᴇꜰɢʜɪᴊᴋʟᴍɴᴏᴘʀꜱᴛᴜᴠᴡʏᴢ", "abcdefghijklmnoprstuvwyz")
+_PROMO_MAX_LENGTH = 40
 
 
 def _chapter_number(value: str) -> int | None:
@@ -231,15 +235,31 @@ class RuleAdapter(GenericAdapter):
             for pattern in self.rule.get("content", {}).get("remove_text_regex", ())
         ]
         if not patterns:
-            return self._reverse_detected_tail(text)
+            return self.repair_cached_text(text)
         text = "\n\n".join(
             line for line in text.split("\n\n")
             if not any(pattern.fullmatch(line.strip()) for pattern in patterns)
         )
-        return self._reverse_detected_tail(text)
+        return self.repair_cached_text(text)
 
     def repair_cached_text(self, text: str) -> str:
-        return self._reverse_detected_tail(text)
+        return self._remove_promo_paragraphs(self._reverse_detected_tail(text))
+
+    def _remove_promo_paragraphs(self, text: str) -> str:
+        """Drop short paragraphs naming the site's own domain, however its letters are styled."""
+        domains = self.rule.get("content", {}).get("remove_promo_domains", ())
+        if not domains:
+            return text
+
+        def is_promo(paragraph):
+            if len(paragraph) > _PROMO_MAX_LENGTH:
+                return False
+            folded = unicodedata.normalize("NFKC", paragraph).translate(_SMALL_CAPITALS)
+            folded = "".join(folded.split()).lower()
+            # A promo next to the reversed tail may have been flipped the wrong way.
+            return any(domain in folded or domain in folded[::-1] for domain in domains)
+
+        return "\n\n".join(p for p in text.split("\n\n") if not is_promo(p))
 
     def _reverse_detected_tail(self, text: str) -> str:
         """Un-reverse the chapter tail (about the last third) that the site serves backwards.
