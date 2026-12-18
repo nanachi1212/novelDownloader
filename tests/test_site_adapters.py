@@ -463,6 +463,31 @@ def test_oop_tw_leaves_forward_text_with_stray_marker_lines_unchanged():
     assert adapter.repair_cached_text(text) == text
 
 
+@pytest.mark.parametrize("promo", [
+    "ᴏᴏᴘ.ᴛᴡ 呈現最新的小說章節",
+    "最新小說章節盡在o o p . t w",
+    "請前往ｏｏｐ．ｔｗ閱讀本書最新內容",
+    "請到𝐨𝐨𝐩.𝐭𝐰查看完整章節",
+    "【𝗼𝗼𝗽.𝘁𝘄 無錯章節】",
+    "本章節來源於𝑜𝑜𝑝.𝑡𝑤",
+])
+def test_oop_tw_removes_promo_lines_from_both_chapter_parts_and_cached_text(promo):
+    adapter = get_adapter("https://www.oop.tw/abooka/a33689972a/")
+    forward = ["第一句。", "第二句。", "第三句。", "第四句。", "第五句。", "第六句。"]
+    backward = ["第七句。", "第八句。", "他喜歡看小說的最新章節。"]
+    clean = "\n\n".join(forward + backward)
+    assert adapter.parse_chapter(_oop_chapter(forward[:3] + [promo] + forward[3:], backward)) == clean
+    assert adapter.parse_chapter(_oop_chapter(forward, backward[:1] + [promo] + backward[1:])) == clean
+    assert adapter.repair_cached_text(clean + "\n\n" + promo) == clean
+    assert adapter.repair_cached_text(clean + "\n\n" + promo[::-1]) == clean
+
+
+def test_oop_tw_keeps_a_long_story_paragraph_that_mentions_the_domain():
+    adapter = get_adapter("https://www.oop.tw/abooka/a33689972a/")
+    text = "他在筆記本上寫下 oop.tw 這串字，" + "然後繼續往前走，" * 5 + "沒有回頭。"
+    assert adapter.repair_cached_text(text) == text
+
+
 def test_oop_tw_distinguishes_cloudflare_error_from_a_changed_catalog_layout():
     adapter = get_adapter("https://www.oop.tw/abooka/a33689972a/")
     error_page = """

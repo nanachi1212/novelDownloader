@@ -29,6 +29,7 @@
     "reverse_tail_markers": "。！？；：，、）」』】”’）］〉》〕〗〙〛…～~—",
     "reverse_tail_openers": "（「『【“‘［〈《〔〖〘〚",
     "reverse_tail_min_evidence": 3,
+    "remove_promo_domains": ["oop.tw"],
     "remove_text_regex": ["^[-－—_＿]{5,}$"]
   }
 }
