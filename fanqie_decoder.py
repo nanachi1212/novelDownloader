@@ -82,17 +82,29 @@ def decode_chapter(text: str, preferred_mode: int | None = None) -> DecodeResult
                          for mode, unknown, han_ratio, latin_ratio in mapping_stats if not unknown]
     candidates = [(mode, han_ratio) for mode, han_ratio, latin_ratio in complete_mappings
                   if han_ratio >= 0.90 and latin_ratio <= 0.03]
-    if not candidates and len(complete_mappings) == 1:
-        # Numeric-heavy chapters can fall below the usual Han threshold even
-        # when only one table covers every character.
-        mode, han_ratio, latin_ratio = complete_mappings[0]
-        _, other_unknown, _, other_latin_ratio = mapping_stats[1 - mode]
-        # For text with more numbers or Roman letters, require independent
-        # evidence against the other table instead of trusting a coverage tie.
-        clearly_wrong_alternative = other_unknown >= 3 and other_latin_ratio - latin_ratio >= 0.08
-        if ((han_ratio >= 0.85 and latin_ratio <= 0.03)
-                or (clearly_wrong_alternative and han_ratio >= 0.80 and latin_ratio <= 0.04)):
-            candidates.append((mode, han_ratio))
+    if not candidates and complete_mappings:
+        # Numeric-heavy chapters can fall below the usual Han threshold. Accept
+        # one table only with independent evidence against the other table:
+        # it leaves PUA gaps, or (in long text) it turns many Han positions
+        # into Roman letters.
+        for mode, han_ratio, latin_ratio in complete_mappings:
+            _, other_unknown, _, other_latin_ratio = mapping_stats[1 - mode]
+            only_complete = len(complete_mappings) == 1
+            other_has_gaps = other_unknown >= 3
+            enough_text = len(pua) >= 200
+            latin_gap = other_latin_ratio - latin_ratio
+            clearly_wrong_alternative = ((other_has_gaps and latin_gap >= 0.08)
+                                         or (enough_text and latin_gap >= 0.05))
+            if ((only_complete and han_ratio >= 0.85 and latin_ratio <= 0.03)
+                    or (clearly_wrong_alternative and han_ratio >= 0.80 and latin_ratio <= 0.04)):
+                candidates.append((mode, han_ratio))
+    preferred_plausible = any(mode == preferred_mode and han_ratio >= 0.80
+                              for mode, han_ratio, _ in complete_mappings)
+    if (len(candidates) == 1 and preferred_plausible and candidates[0][0] != preferred_mode
+            and len(pua) < 200):
+        # A short chapter is weak evidence; do not silently overrule the book's
+        # known table while that table still yields plausible Chinese text.
+        raise DecodeFailed("DECODE_FAILED: short text disagrees with the book's known mapping mode")
     if len(candidates) == 1:
         mode = candidates[0][0]
     elif len(candidates) == 2 and abs(candidates[0][1] - candidates[1][1]) >= 0.08:
