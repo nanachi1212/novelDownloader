@@ -26,8 +26,9 @@
   "content": {
     "selector": "article#article",
     "remove_selectors": [],
-    "reverse_tail_markers": "。！？；：，、）」』】”’）］〉》〕〗〙〛",
-    "reverse_tail_min_run": 3,
+    "reverse_tail_markers": "。！？；：，、）」』】”’）］〉》〕〗〙〛…～~—",
+    "reverse_tail_openers": "（「『【“‘［〈《〔〖〘〚",
+    "reverse_tail_min_evidence": 3,
     "remove_text_regex": ["^[-－—_＿]{5,}$"]
   }
 }

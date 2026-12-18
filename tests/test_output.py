@@ -909,6 +909,48 @@ def test_merged_split_chapters_use_a_separate_cache_namespace(monkeypatch, tmp_p
     assert "正文 ch-1" in text and "正文 ch-2" in text  # 合併後第一章的正文含 extra_urls(ch-2)
 
 
+def test_cached_chapters_are_repaired_in_place_without_fetching_again(monkeypatch, tmp_path):
+    import downloader_task
+
+    fetched = []
+
+    class FakeFetcher:
+        def __init__(self, **_kwargs):
+            self.throttle = None
+
+        def get(self, url, **_kwargs):
+            fetched.append(url)
+            return url
+
+        def polite_sleep(self):
+            pass
+
+    class RepairingAdapter(SiteAdapter):
+        encoding = "utf-8"
+        domains = ["repair.test"]
+        is_generic = False
+
+        def catalog_url(self, url): return url
+        def meta_url(self, _url): return None
+        def parse_catalog(self, _html): return BookInfo("修復測試", "", [Chapter("第1章", "chapter-1")])
+        def book_id(self, _url): return "repair-test"
+        def repair_cached_text(self, text): return text.replace("舊內文", "修正後內文")
+
+    monkeypatch.setattr(downloader_task, "Fetcher", FakeFetcher)
+    monkeypatch.setattr(downloader_task, "get_adapter", lambda _url: RepairingAdapter())
+    monkeypatch.setattr(downloader_task, "cache_root", lambda: tmp_path / "cache")
+    monkeypatch.setattr(downloader_task, "load_rules", lambda _site: [])
+    cached = tmp_path / "cache" / "repair-test" / "0001.txt"
+    cached.parent.mkdir(parents=True)
+    cached.write_text("舊內文", encoding="utf-8")
+
+    output = downloader_task.download_novel("https://repair.test/book", tmp_path, delay=0)
+
+    assert "修正後內文" in output.read_text(encoding="utf-8")
+    assert cached.read_text(encoding="utf-8") == "修正後內文"
+    assert fetched == ["https://repair.test/book"]
+
+
 def test_catalog_size_change_warns_about_possibly_stale_cache(monkeypatch, tmp_path):
     """重跑時目錄章數變了,且已有快取檔案:必須提醒使用者章號可能對不上,不能默默沿用。"""
     downloader_task = _merge_test_setup(monkeypatch, tmp_path, ["第一章", "第二章", "第三章"])

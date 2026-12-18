@@ -238,20 +238,47 @@ class RuleAdapter(GenericAdapter):
         )
         return self._reverse_detected_tail(text)
 
+    def repair_cached_text(self, text: str) -> str:
+        return self._reverse_detected_tail(text)
+
     def _reverse_detected_tail(self, text: str) -> str:
+        """Un-reverse the chapter tail (about the last third) that the site serves backwards.
+
+        Text that is already in reading order comes back unchanged.
+        """
         content = self.rule.get("content", {})
         markers = content.get("reverse_tail_markers")
         if not markers:
             return text
+        openers = content.get("reverse_tail_openers", "")
+
+        def direction(paragraph):
+            """1 if the punctuation reads backwards, -1 if forwards, 0 if it can't tell."""
+            paragraph = paragraph.strip()
+            if not paragraph:
+                return 0
+            first, last = paragraph[0], paragraph[-1]
+            backwards = (first in markers) + (last in openers)
+            forwards = (last in markers) + (first in openers)
+            return (backwards > forwards) - (forwards > backwards)
 
         paragraphs = text.split("\n\n")
-        run_length = max(2, int(content.get("reverse_tail_min_run", 3)))
-        for start in range(len(paragraphs) - run_length + 1):
-            if all(paragraph.lstrip()[:1] in markers for paragraph in paragraphs[start:start + run_length]):
-                for index in range(start, len(paragraphs)):
-                    paragraphs[index] = paragraphs[index][::-1]
-                break
-        return "\n\n".join(paragraphs)
+        directions = [direction(paragraph) for paragraph in paragraphs]
+        total = len(paragraphs)
+        # Paragraphs without usable punctuation can leave several equally good
+        # boundaries; the site starts the reversed part two thirds in.
+        start = max(
+            range(total + 1),
+            key=lambda index: (
+                sum(directions[index:]) - sum(directions[:index]),
+                -abs(3 * index - 2 * total),
+            ),
+        )
+        if sum(directions[start:]) < int(content.get("reverse_tail_min_evidence", 3)):
+            return text
+        return "\n\n".join(
+            paragraphs[:start] + [paragraph[::-1] for paragraph in paragraphs[start:]]
+        )
 
 
 class FanqieLinkRuleAdapter(FanqieAdapter):

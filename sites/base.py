@@ -79,6 +79,10 @@ class SiteAdapter:
         """Name a chapter cache entry; sites with stable IDs may override it."""
         return f"{index:04d}.txt"
 
+    def repair_cached_text(self, text: str) -> str:
+        """Fix cached chapter text saved before a later parser correction."""
+        return text
+
     def restore_cache_state(self, cache) -> None:
         """Restore optional adapter state before cached chapters are reused."""
 
