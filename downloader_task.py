@@ -592,11 +592,17 @@ def _download_novel(url, output_dir, title_override, delay, callback, start, end
     save_progress(cache, url=url, title=book.title, total_chapters=total_all, range=[lo, hi], status="downloading")
 
     def cached_text(chapter, idx):
+        path = cache / adapter.chapter_cache_filename(chapter, idx)
         try:
-            text = (cache / adapter.chapter_cache_filename(chapter, idx)).read_text(encoding="utf-8").strip()
+            text = path.read_text(encoding="utf-8").strip()
         except (OSError, UnicodeError):
             return ""
-        return text if adapter.is_complete_chapter_text(text) else ""
+        if not adapter.is_complete_chapter_text(text):
+            return ""
+        repaired = adapter.repair_cached_text(text)
+        if repaired != text:
+            atomic_write_text(path, repaired)
+        return repaired
 
     # 已在快取的章節照常讀快取;其餘由 provider 章節等 Web 章節跑完後一併處理。
     provider_pending = [(n, jobs[n - 1][0], jobs[n - 1][1]) for n in sorted(provider_wanted)

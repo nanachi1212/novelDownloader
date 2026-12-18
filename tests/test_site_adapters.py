@@ -438,6 +438,31 @@ def test_oop_tw_reverses_only_the_detected_reversed_chapter_tail():
     )
 
 
+def _oop_chapter(forward, backward):
+    paragraphs = forward + [paragraph[::-1] for paragraph in backward]
+    return '<article id="article">' + "".join(f"<p>{p}</p>" for p in paragraphs) + "</article>"
+
+
+def test_oop_tw_restores_a_tail_whose_first_lines_are_not_a_run_of_markers():
+    adapter = get_adapter("https://www.oop.tw/abooka/a33689972a/")
+    forward = ["第一句。", "第二句，", "“第三句。”", "第四句？", "第五句。", "第六句。"]
+    backward = ["“走吧", "真的。", "沒有標點", "好吧……", "“再見。”"]
+    assert adapter.parse_chapter(_oop_chapter(forward, backward)) == "\n\n".join(forward + backward)
+
+
+def test_oop_tw_places_an_ambiguous_tail_boundary_two_thirds_in():
+    adapter = get_adapter("https://www.oop.tw/abooka/a33689972a/")
+    forward = ["第一句。", "第二句。", "第三句。", "第四句。", "排名：1", "排名：2", "排名：3", "排名：4"]
+    backward = ["排名：5", "第六句。", "第七句。", "第八句。"]
+    assert adapter.parse_chapter(_oop_chapter(forward, backward)) == "\n\n".join(forward + backward)
+
+
+def test_oop_tw_leaves_forward_text_with_stray_marker_lines_unchanged():
+    adapter = get_adapter("https://www.oop.tw/abooka/a33689972a/")
+    text = "\n\n".join(["第一句。", "”早安。”", "……什麼", "？？！", "第二句。", "第三句。", "……嗯"])
+    assert adapter.repair_cached_text(text) == text
+
+
 def test_oop_tw_distinguishes_cloudflare_error_from_a_changed_catalog_layout():
     adapter = get_adapter("https://www.oop.tw/abooka/a33689972a/")
     error_page = """
