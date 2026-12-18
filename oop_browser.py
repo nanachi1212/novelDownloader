@@ -69,7 +69,8 @@ class OopFetcher(Fetcher):
         )
         expression = f"""(() => {{
             const node = document.querySelector({json.dumps(selector)});
-            return {{url: location.href, title: document.title, html: node?.textContent.trim()
+            return {{url: location.href, title: document.title,
+                loading: document.readyState === "loading", html: node?.textContent.trim()
                 ? document.documentElement.outerHTML : null}};
         }})()"""
         last_title = ""
@@ -109,7 +110,9 @@ class OopFetcher(Fetcher):
                     if page and _oop_address(page["url"]):
                         last_title = page["title"]
                         actual = urlsplit(page["url"])
-                        if page["html"] and (actual.path, actual.query) == (requested.path, requested.query):
+                        # While the HTML is still arriving, the chapter may be cut short.
+                        same_page = (actual.path, actual.query) == (requested.path, requested.query)
+                        if same_page and page["html"] and not page["loading"]:
                             return page["html"]
                     time.sleep(0.25)
         except TimeoutError:
