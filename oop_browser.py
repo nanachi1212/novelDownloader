@@ -16,7 +16,20 @@ _OP_HOSTS = {"www.oop.tw", "oop.tw"}
 
 
 class OopBrowserError(RuntimeError):
-    """The browser could not open a readable page for this book."""
+    """The browser could not open a readable page for this book.
+
+    Raised as-is when retrying cannot help (no Chrome/Edge, the browser
+    window is gone, the site wants a verification): the download stops
+    at once with this message instead of retrying every chapter.
+    """
+
+
+class OopBrowserTransientError(OopBrowserError, FetchError):
+    """A page timeout, navigation error or WebSocket hiccup in a working browser.
+
+    A FetchError, so it goes through the normal per-chapter retry and
+    failed-chapter handling instead of aborting the whole book.
+    """
 
 
 def _oop_address(url):
@@ -75,9 +88,15 @@ class OopFetcher(Fetcher):
         }})()"""
         last_title = ""
         try:
-            with urllib.request.urlopen(
-                    f"http://127.0.0.1:{self.browser.port}/json/list", timeout=2) as response:
-                targets = json.load(response)
+            try:
+                with urllib.request.urlopen(
+                        f"http://127.0.0.1:{self.browser.port}/json/list", timeout=2) as response:
+                    targets = json.load(response)
+            except TimeoutError as exc:
+                raise OopBrowserTransientError(f"oop.tw 的瀏覽器暫時沒有回應：{exc}") from exc
+            except (OSError, ValueError) as exc:
+                # The browser's control port is gone: Chrome/Edge was closed or crashed.
+                raise OopBrowserError(f"oop.tw 的瀏覽器已關閉或無法連線：{exc}") from exc
             target = next((item for item in targets if item.get("type") == "page"), None)
             if not target:
                 raise OopBrowserError("oop.tw 的瀏覽器視窗已關閉")
@@ -95,13 +114,14 @@ class OopFetcher(Fetcher):
                         reply = json.loads(socket.recv(timeout=max(0, deadline - time.monotonic())))
                         if reply.get("id") == command_id:
                             if "error" in reply:
-                                raise OopBrowserError("Chrome／Edge 無法讀取 oop.tw 頁面")
+                                raise OopBrowserTransientError("Chrome／Edge 無法讀取 oop.tw 頁面")
                             return reply["result"]
 
                 if navigate:
                     navigation = command("Page.navigate", {"url": url})
                     if navigation.get("errorText"):
-                        raise OopBrowserError(f"Chrome／Edge 無法開啟 oop.tw：{navigation['errorText']}")
+                        raise OopBrowserTransientError(
+                            f"Chrome／Edge 無法開啟 oop.tw：{navigation['errorText']}")
                 while time.monotonic() < deadline:
                     result = command("Runtime.evaluate", {
                         "expression": expression, "returnByValue": True,
@@ -118,8 +138,12 @@ class OopFetcher(Fetcher):
         except TimeoutError:
             pass
         except (OSError, WebSocketException) as exc:
-            raise OopBrowserError(f"無法讀取 oop.tw 的瀏覽器頁面：{exc}") from exc
-        raise OopBrowserError(
+            raise OopBrowserTransientError(f"無法讀取 oop.tw 的瀏覽器頁面：{exc}") from exc
+        # Still on the site's waiting page: only the user can pass the check,
+        # so retrying every chapter would just wait out the timeout again.
+        error = OopBrowserError if _WAIT_TITLE.search(f"<title>{last_title}</title>") \
+            else OopBrowserTransientError
+        raise error(
             f"oop.tw 在瀏覽器中也未載入章節（{last_title or '未收到頁面'}）。"
             "請先用 Chrome／Edge 開啟原網址；"
             "若網站要求驗證，完成後可用下載器的「Cookie…」套用並重試。"

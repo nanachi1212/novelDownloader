@@ -28,6 +28,8 @@ _NUMBER_ONLY_CHAPTER_RE = re.compile(r"([0-9０-９]+)")
 # NFKC folds full-width and mathematical letters but not these small capitals.
 _SMALL_CAPITALS = str.maketrans("ᴀʙᴄᴅᴇꜰɢʜɪᴊᴋʟᴍɴᴏᴘʀꜱᴛᴜᴠᴡʏᴢ", "abcdefghijklmnoprstuvwyz")
 _PROMO_MAX_LENGTH = 40
+# Punctuation that forward text often opens a paragraph with.
+_AMBIGUOUS_LEADING = "…—～~"
 
 
 def _chapter_number(value: str) -> int | None:
@@ -278,7 +280,11 @@ class RuleAdapter(GenericAdapter):
             if not paragraph:
                 return 0
             first, last = paragraph[0], paragraph[-1]
-            backwards = (first in markers) + (last in openers)
+            # A leading ……, —— or ～ is ordinary forward writing (hesitation,
+            # interruption, a drawn-out sound), not reversal evidence; only
+            # stronger markers may authorize flipping (and overwriting) text
+            # that may already be correct.
+            backwards = (first in markers and first not in _AMBIGUOUS_LEADING) + (last in openers)
             forwards = (last in markers) + (first in openers)
             return (backwards > forwards) - (forwards > backwards)
 

@@ -463,6 +463,31 @@ def test_oop_tw_leaves_forward_text_with_stray_marker_lines_unchanged():
     assert adapter.repair_cached_text(text) == text
 
 
+@pytest.mark.parametrize("lead", ["……", "——", "～", "~"])
+def test_oop_tw_leading_ellipses_alone_do_not_reverse_forward_text(lead):
+    # Regression (PR #28 review): three tail paragraphs opening with ……
+    # (or ——, ～) used to count as enough reversal evidence to flip the whole
+    # suffix, and the cache-repair hook then overwrote the correct cache with it.
+    adapter = get_adapter("https://www.oop.tw/abooka/a33689972a/")
+    forward = ["第一句。", "第二句。", "第三句。", "第四句。", "第五句。", "第六句。",
+               f"{lead}怎麼會這樣", "他低下頭", f"{lead}不可能", "他抬起頭", f"{lead}原來如此"]
+    text = "\n\n".join(forward)
+    assert adapter.repair_cached_text(text) == text
+    chapter = '<article id="article">' + "".join(f"<p>{p}</p>" for p in forward) + "</article>"
+    assert adapter.parse_chapter(chapter) == text
+
+
+def test_oop_tw_still_unreverses_a_tail_with_dashes_and_ellipses():
+    adapter = get_adapter("https://www.oop.tw/abooka/a33689972a/")
+    forward = ["夜色漸深，街上只剩下零星的路燈。", "「你還在等誰？」她問。", "他沒有回答，只是看著遠處。",
+               "風吹過來，帶著潮濕的味道。", "「……我也不知道。」", "她嘆了口氣，轉身走進屋裡。",
+               "門關上的聲音很輕。", "他站在原地，像是在想什麼……", "過了很久，他才慢慢地走開。",
+               "——那一天，他終於明白了。", "「原來如此。」他低聲說。", "雨開始下了。"]
+    cut = 2 * len(forward) // 3
+    served = forward[:cut] + [paragraph[::-1] for paragraph in forward[cut:]]
+    assert adapter.repair_cached_text("\n\n".join(served)) == "\n\n".join(forward)
+
+
 @pytest.mark.parametrize("promo", [
     "ᴏᴏᴘ.ᴛᴡ 呈現最新的小說章節",
     "最新小說章節盡在o o p . t w",
